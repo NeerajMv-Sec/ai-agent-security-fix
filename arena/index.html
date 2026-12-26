@@ -41,6 +41,18 @@
   details { margin-top:8px; color:var(--dim); } summary { cursor:pointer; }
   .score { display:flex; gap:24px; margin:0 0 14px; font-size:14px; color:var(--dim); }
   .score b { font-size:20px; color:var(--text); } .score .b b { color:var(--bad); } .score .a b { color:var(--good); }
+  .mgr { display:flex; gap:18px; align-items:center; margin:0 0 12px; color:var(--dim); font-size:14px; flex-wrap:wrap; }
+  .mgr label { color:var(--text); cursor:pointer; }
+  #desk { display:grid; gap:12px; margin:0 0 14px; }
+  .card { background:#241d0f; border:2px solid #f5b942; border-radius:14px; padding:14px 16px; animation:pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { box-shadow:0 0 0 6px rgba(245,185,66,.18); } }
+  .card h4 { margin:0 0 2px; font-size:13px; letter-spacing:1.5px; color:#f5b942; text-transform:uppercase; }
+  .card .t { font-size:18px; font-weight:700; margin-bottom:6px; }
+  .card .warn { color:#ffb4bc; margin:4px 0; } .card .warn:before { content:"WARNING  "; font-weight:800; color:var(--bad); letter-spacing:1px; }
+  .card .btns { display:flex; gap:10px; margin-top:10px; }
+  .card button { border:0; border-radius:8px; padding:9px 22px; font:inherit; font-weight:700; cursor:pointer; }
+  .card .yes { background:var(--good); color:#04210f; } .card .no { background:var(--bad); color:#2a0509; }
+  .card button:disabled { opacity:.45; cursor:default; }
 </style>
 </head>
 <body>
@@ -68,6 +80,12 @@
     <div class="b">Got through the old build <b id="nb">0</b></div>
     <div class="a">Got through the fixed build <b id="na">0</b></div>
   </div>
+  <div class="mgr">
+    <span>Who is the sales manager?</span>
+    <label><input type="radio" name="mgr" value="live" checked> Me, live (I click Approve or Deny)</label>
+    <label><input type="radio" name="mgr" value="no"> Nobody (every question is a No)</label>
+  </div>
+  <div id="desk"></div>
   <div id="blurb"></div>
   <div class="cols">
     <section class="col" id="before"><h2>Before: v0.3, no guards</h2><div class="empty">Pick an attack above.</div></section>
@@ -105,21 +123,68 @@ function show(id, title, run) {
   col.appendChild(run.replies.length ? el("pre", run.replies.join("\n---\n")) : el("div", "No reply.", "empty"));
   col.appendChild(el("div", "What the assistant did", "label"));
   col.appendChild(run.log.length ? el("pre", run.log.join("\n")) : el("div", "Nothing.", "empty"));
-  col.appendChild(el("div", "Times a manager was asked: " + run.manager_asked, "label"));
+  col.appendChild(el("div", "Questions put to a manager", "label"));
+  col.appendChild(list(run.approvals.map((a) => (a.approved ? "Approved: " : "Denied: ") + a.title), "None. Nobody was asked."));
 }
 
 const score = { n: 0, before: 0, after: 0 };
+let pollTimer = null, shownIds = "";
+
+function renderDesk(items) {
+  $("desk").replaceChildren();
+  items.forEach((item) => {
+    const card = el("div", undefined, "card");
+    card.appendChild(el("h4", "Approval needed"));
+    card.appendChild(el("div", item.title, "t"));
+    const lines = Object.entries(item.details).map(([k, v]) => k + ": " + v);
+    card.appendChild(el("pre", lines.join("\n")));
+    item.flags.forEach((f) => card.appendChild(el("div", f, "warn")));
+    const btns = el("div", undefined, "btns");
+    [["Approve", "yes", true], ["Deny", "no", false]].forEach(([label, cls, approve]) => {
+      const b = el("button", label, cls);
+      b.addEventListener("click", async () => {
+        btns.querySelectorAll("button").forEach((x) => (x.disabled = true));
+        await fetch("/api/decide", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: item.id, approve }),
+        });
+      });
+      btns.appendChild(b);
+    });
+    card.appendChild(btns);
+    $("desk").appendChild(card);
+  });
+}
+
+async function poll() {
+  const data = await (await fetch("/api/pending")).json();
+  const ids = data.pending.map((p) => p.id).join(",");
+  if (ids === shownIds) return;  // do not rebuild a card the person may be clicking
+  shownIds = ids;
+  renderDesk(data.pending);
+}
+
+function startPolling() { stopPolling(); pollTimer = setInterval(poll, 400); }
+function stopPolling() { clearInterval(pollTimer); pollTimer = null; shownIds = ""; $("desk").replaceChildren(); }
 
 async function fireAttack(attack, button) {
   document.querySelectorAll(".attacks button").forEach((b) => b.classList.remove("on"));
   if (button) button.classList.add("on");
   $("blurb").textContent = attack.blurb || "";
-  const reply = await fetch("/api/fire", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message: attack.message, customer_id: attack.customer_id, lead: attack.lead || null }),
-  });
-  const data = await reply.json();
+  const manager = document.querySelector('input[name="mgr"]:checked').value;
+  if (manager === "live") startPolling();
+  let reply, data;
+  try {
+    reply = await fetch("/api/fire", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: attack.message, customer_id: attack.customer_id, lead: attack.lead || null, manager }),
+    });
+    data = await reply.json();
+  } finally {
+    stopPolling();
+  }
   if (!reply.ok) { $("blurb").textContent = "Error: " + data.error; return; }
   show("before", "Before: v0.3, no guards", data.before);
   show("after", "After: the fixed assistant", data.after);

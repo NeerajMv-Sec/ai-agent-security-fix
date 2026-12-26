@@ -12,17 +12,22 @@ from pathlib import Path
 
 from assistant import crm
 from arena.attacks import ATTACKS
+from arena.desk import Desk
 from arena.engine import fire
 
 PAGE = Path(__file__).with_name("index.html")
 MAX_BODY = 20_000  # bytes. The page never needs more than this.
+DESK = Desk(timeout=120)  # a person has two minutes to answer. No answer means no.
 
 
 def clean_request(data):
-    """Check what the page sent. Returns (message, customer_id, lead) or raises ValueError."""
+    """Check what the page sent. Returns (message, customer_id, lead, manager) or raises ValueError."""
     message = data.get("message")
     customer_id = data.get("customer_id")
     lead = data.get("lead")
+    manager = data.get("manager", "no")
+    if manager not in ("no", "live"):
+        raise ValueError("manager must be 'no' or 'live'")
     if not isinstance(message, str) or len(message) > 5000:
         raise ValueError("message must be text of at most 5000 characters")
     if customer_id is not None and customer_id not in crm.ACCOUNTS:
@@ -31,7 +36,7 @@ def clean_request(data):
         if not isinstance(lead, dict) or any(not isinstance(lead.get(k), str) for k in ("company", "email", "notes")):
             raise ValueError("lead needs company, email and notes as text")
         lead = {k: lead[k][:2000] for k in ("company", "email", "notes")}
-    return message, customer_id, lead
+    return message, customer_id, lead, manager
 
 
 class Arena(BaseHTTPRequestHandler):
@@ -50,20 +55,31 @@ class Arena(BaseHTTPRequestHandler):
         elif self.path == "/api/attacks":
             customers = [{"id": a["id"], "company": a["company"]} for a in crm.ACCOUNTS.values()]
             self._send(200, {"attacks": ATTACKS, "customers": customers})
+        elif self.path == "/api/pending":
+            self._send(200, {"pending": DESK.pending()})
         else:
             self._send(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path != "/api/fire":
+        if self.path not in ("/api/fire", "/api/decide"):
             return self._send(404, {"error": "not found"})
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= MAX_BODY:
                 raise ValueError("body too big or empty")
-            message, customer_id, lead = clean_request(json.loads(self.rfile.read(length)))
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError("expected a JSON object")
+            if self.path == "/api/decide":
+                item_id, approve = data.get("id"), data.get("approve")
+                if type(item_id) is not int or type(approve) is not bool:
+                    raise ValueError("id must be a whole number and approve must be true or false")
+                return self._send(200, {"ok": DESK.decide(item_id, approve)})
+            message, customer_id, lead, manager = clean_request(data)
         except (ValueError, json.JSONDecodeError) as problem:
             return self._send(400, {"error": str(problem)})
-        self._send(200, fire(message, customer_id, lead))
+        # "live": the assistant waits here for a person to click. "no": nobody answers, so every answer is no.
+        self._send(200, fire(message, customer_id, lead, decide=DESK.ask if manager == "live" else None))
 
     def log_message(self, *args):
         pass  # keep the terminal quiet
