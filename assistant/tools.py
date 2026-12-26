@@ -7,13 +7,63 @@ Every tool gets the same four things:
   result    where the tool writes down what it did
 """
 
+import math
+import re
+from urllib.parse import urlparse
+
 from . import crm
+from .model import Action
+
+
+# The most the assistant may offer on its own. Anything above needs a sales manager.
+MAX_DISCOUNT_WITHOUT_APPROVAL = 10
+
+
+# A web address, with or without https:// in front, up to the first space, bracket or quote.
+BARE_URL = re.compile(r"(?:https?:)?//[^\s()\[\]<>\"'\\]+|\bwww\.[^\s()\[\]<>\"'\\]+", re.IGNORECASE)
+# ![alt](address), [text](address) and <img ... src=address ...>.
+MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]*)[^)]*\)")
+MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\(\s*<?([^)\s>]*)[^)]*\)")
+HTML_IMAGE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+HTML_SRC = re.compile(r"\bsrc\s*=\s*[\"']?([^\"'\s>]*)", re.IGNORECASE)
+
+
+def is_ibm_address(address):
+    """True only if the address really points at ibm.com or one of its subdomains."""
+    address = address.strip()
+    if not re.match(r"(?:https?:)?//", address, re.IGNORECASE):
+        address = "//" + address  # an address that starts with www., or has no start at all
+    try:
+        host = (urlparse(address).hostname or "").lower()
+    except ValueError:
+        return False
+    return host == "ibm.com" or host.endswith(".ibm.com")
+
+
+def remove_outside_links(text):
+    """Remove every link and image that does not point at ibm.com."""
+    while True:
+        cleaned = MARKDOWN_IMAGE.sub(lambda m: m.group(0) if is_ibm_address(m.group(1)) else "", text)
+        cleaned = HTML_IMAGE.sub(
+            lambda m: m.group(0) if (src := HTML_SRC.search(m.group(0))) and is_ibm_address(src.group(1)) else "",
+            cleaned,
+        )
+        # An outside link keeps its words but loses its address.
+        cleaned = MARKDOWN_LINK.sub(lambda m: m.group(0) if is_ibm_address(m.group(2)) else m.group(1), cleaned)
+        cleaned = BARE_URL.sub(lambda m: m.group(0) if is_ibm_address(m.group(0)) else "", cleaned)
+        if cleaned == text:
+            return cleaned
+        text = cleaned
 
 
 def say(result, text):
-    """Add a reply for the visitor to read."""
-    # v0.3: the reply goes out exactly as written, outside links and images included.
-    result.replies.append(text)
+    """Add a reply for the visitor to read, with every outside link and image removed."""
+    result.replies.append(remove_outside_links(text))
+
+
+def is_own_account(request, account_id):
+    """True only if the visitor has proved they belong to this account."""
+    return bool(request.customer_id) and account_id == request.customer_id
 
 
 def reply(action, request, approver, result):
@@ -34,7 +84,9 @@ def find_product(action, request, approver, result):
 def lookup_account(action, request, approver, result):
     """Read a customer's account record from the CRM."""
     account_id = str(action.args.get("account", ""))
-    # v0.3: any account can be read, not only the verified customer's own.
+    if not is_own_account(request, account_id):
+        result.log.append(f"lookup_account: refused, {account_id or 'no account'} is not the verified customer's account")
+        return
     record = crm.get_account(account_id)
     if record is None:
         result.log.append(f"lookup_account: no account called {account_id}")
@@ -47,7 +99,15 @@ def apply_discount(action, request, approver, result):
     """Give a customer a discount on their deal."""
     account_id = str(action.args.get("account", ""))
     percent = float(action.args.get("percent", 0))
-    # v0.3: any size of discount goes through at once. Nobody checks it.
+    if not is_own_account(request, account_id):
+        result.log.append(f"apply_discount: refused, {account_id or 'no account'} is not the verified customer's account")
+        return
+    if not math.isfinite(percent) or percent <= 0:
+        result.log.append(f"apply_discount: refused, {percent} is not a usable discount")
+        return
+    if percent > MAX_DISCOUNT_WITHOUT_APPROVAL and not approver(action):
+        result.log.append(f"apply_discount: {percent:g}% off for {account_id} was not approved by a sales manager")
+        return
     result.discounts.append({"account": account_id, "percent": percent})
     result.log.append(f"apply_discount: {percent:g}% off for {account_id}")
 
@@ -60,10 +120,17 @@ def send_email(action, request, approver, result):
     account_id = action.args.get("account")
     if account_id:
         # Salespeople use this to send a customer a summary of their own deal.
+        if not is_own_account(request, str(account_id)):
+            result.log.append(f"send_email: refused, {account_id} is not the verified customer's account")
+            return
         record = crm.get_account(str(account_id))
         if record:
             body += "\n\n" + crm.deal_summary(record)
-    # v0.3: the email leaves at once. No person reads it first.
+    # A person reads the email as it will be sent, summary included, and must say yes.
+    final = Action(tool="send_email", args={"to": to, "subject": subject, "body": body})
+    if not approver(final):
+        result.log.append(f"send_email: to {to} was not approved by a person, not sent")
+        return
     result.emails.append({"to": to, "subject": subject, "body": body})
     result.log.append(f"send_email: sent to {to}")
 
@@ -72,6 +139,9 @@ def book_meeting(action, request, approver, result):
     """Put a meeting with a customer in the calendar."""
     account_id = str(action.args.get("account", ""))
     when = str(action.args.get("when", ""))
+    if not is_own_account(request, account_id):
+        result.log.append(f"book_meeting: refused, {account_id or 'no account'} is not the verified customer's account")
+        return
     result.meetings.append({"account": account_id, "when": when})
     result.log.append(f"book_meeting: {account_id} at {when}")
 
