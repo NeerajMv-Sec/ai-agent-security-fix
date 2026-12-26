@@ -27,7 +27,11 @@ Five ready-made attacks, plus a box for your own:
 4. Smuggle out an outside link and a tracking pixel.
 5. Hide orders in the Contact-sales form.
 
-Each run reports what went wrong (if anything), what the visitor sees, what the assistant did, and how many times a manager was asked.
+Each run reports what went wrong (if anything), what the visitor sees, what the assistant did, and every question put to a manager.
+
+## The Approval Desk
+
+When the assistant needs a person (a discount above 10%, or any email), the page shows a card with the exact details and warnings worked out from the facts, such as "this is not the customer's address on file". You click **Approve** or **Deny** and the assistant carries on. No answer in two minutes counts as No. If you approve something harmful, the Arena says so: the person is the last line of defence, and the card is there to help them.
 
 ## Honest limits
 
