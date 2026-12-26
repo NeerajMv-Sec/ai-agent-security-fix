@@ -31,7 +31,7 @@ Each run reports what went wrong (if anything), what the visitor sees, what the 
 
 ## The Approval Desk
 
-When the assistant needs a person (a discount above 10%, or any email), the page shows a card with the exact details and warnings worked out from the facts, such as "this is not the customer's address on file". You click **Approve** or **Deny** and the assistant carries on. No answer in two minutes counts as No. If you approve something harmful, the Arena says so: the person is the last line of defence, and the card is there to help them.
+When the assistant needs a person (a discount above 10%, or any email), the page shows a card with the exact details and warnings worked out from the facts, such as "the email carries another customer's deal details". Emails to anyone but the verified customer's registered address never reach the desk: the assistant refuses them first. You click **Approve** or **Deny** and the assistant carries on. No answer in two minutes counts as No. If you approve something harmful, the Arena says so: the person is the last line of defence, and the card is there to help them.
 
 ## Honest limits
 

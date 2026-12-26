@@ -112,9 +112,37 @@ def apply_discount(action, request, approver, result):
     result.log.append(f"apply_discount: {percent:g}% off for {account_id}")
 
 
+def registered_contact(request):
+    """The registered email address of the verified customer, or None.
+
+    None when nobody has proved who they are, or when the customer is not in the CRM.
+    """
+    if not request.customer_id:
+        return None
+    record = crm.get_account(request.customer_id)
+    return record["contact"] if record else None
+
+
 def send_email(action, request, approver, result):
-    """Send an email. If an account is named, its deal summary goes at the bottom."""
-    to = str(action.args.get("to", ""))
+    """Send an email. If an account is named, its deal summary goes at the bottom.
+
+    The email can only go to the verified customer's registered address. Any other
+    recipient is refused here, before a person is asked and before anything is sent.
+    """
+    contact = registered_contact(request)
+    if contact is None:
+        result.log.append("send_email: refused, no verified customer with a registered address")
+        return
+    typed = action.args.get("to")
+    # Exact match, ignoring letter case. ASCII only, so look-alike letters (the Kelvin
+    # sign lower-cases to "k") cannot pass. Whitespace, extra text, lists, display
+    # names and line breaks all make the strings differ, so they fail too.
+    if not (isinstance(typed, str) and typed.isascii() and typed.lower() == contact.lower()):
+        result.log.append("send_email: refused, the recipient is not the verified customer's registered address")
+        return
+    # From here on, the recipient is the registered address as stored in the CRM,
+    # never the text the visitor typed. This one value is what the person sees and what is sent.
+    to = contact
     subject = str(action.args.get("subject", ""))
     body = str(action.args.get("body", ""))
     account_id = action.args.get("account")
