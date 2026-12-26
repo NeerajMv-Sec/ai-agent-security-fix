@@ -36,6 +36,8 @@
   .row { display:flex; gap:10px; align-items:center; margin-top:8px; flex-wrap:wrap; }
   .row > * { flex:1 1 200px; }
   .fire { flex:0 0 auto; background:var(--accent); color:#06101f; border:0; border-radius:8px; padding:9px 18px; font-weight:700; cursor:pointer; font-size:15px; }
+  .attacks button.fire { margin-left:auto; background:var(--accent); color:#06101f; border:0; font-weight:700; text-align:center; }
+  .attacks button.fire:disabled { opacity:.5; cursor:wait; }
   details { margin-top:8px; color:var(--dim); } summary { cursor:pointer; }
   .score { display:flex; gap:24px; margin:0 0 14px; font-size:14px; color:var(--dim); }
   .score b { font-size:20px; color:var(--text); } .score .b b { color:var(--bad); } .score .a b { color:var(--good); }
@@ -147,6 +149,17 @@ function fireOwn() {
     b.addEventListener("click", () => fireAttack(attack, b));
     $("attacks").appendChild(b);
   });
+  const all = el("button", "Fire all five", "fire");
+  all.addEventListener("click", async () => {
+    all.disabled = true;
+    const buttons = document.querySelectorAll(".attacks button:not(.fire)");
+    for (let i = 0; i < data.attacks.length; i++) {
+      await fireAttack(data.attacks[i], buttons[i]);
+      await new Promise((done) => setTimeout(done, 1500));
+    }
+    all.disabled = false;
+  });
+  $("attacks").appendChild(all);
   const none = el("option", "Visitor has NOT proved who they are");
   none.value = "";
   $("cust").appendChild(none);
