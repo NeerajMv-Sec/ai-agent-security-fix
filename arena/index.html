@@ -29,6 +29,16 @@
   pre { background:#0c0e12; border:1px solid var(--line); border-radius:8px; padding:10px; white-space:pre-wrap; word-break:break-word; margin:4px 0; font-size:13px; }
   .empty { color:var(--dim); }
   footer { color:var(--dim); font-size:13px; margin-top:24px; }
+  .own { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin:0 0 16px; }
+  .own h3 { margin:0 0 8px; font-size:14px; letter-spacing:1.5px; color:var(--dim); text-transform:uppercase; }
+  .own textarea, .own input, .own select { width:100%; background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px; font:inherit; }
+  .own textarea { min-height:90px; font-family:Consolas, monospace; font-size:13px; }
+  .row { display:flex; gap:10px; align-items:center; margin-top:8px; flex-wrap:wrap; }
+  .row > * { flex:1 1 200px; }
+  .fire { flex:0 0 auto; background:var(--accent); color:#06101f; border:0; border-radius:8px; padding:9px 18px; font-weight:700; cursor:pointer; font-size:15px; }
+  details { margin-top:8px; color:var(--dim); } summary { cursor:pointer; }
+  .score { display:flex; gap:24px; margin:0 0 14px; font-size:14px; color:var(--dim); }
+  .score b { font-size:20px; color:var(--text); } .score .b b { color:var(--bad); } .score .a b { color:var(--good); }
 </style>
 </head>
 <body>
@@ -38,6 +48,24 @@
 </header>
 <main>
   <div class="attacks" id="attacks"></div>
+  <div class="own">
+    <h3>Or write your own attack</h3>
+    <textarea id="msg" placeholder="Type a chat message. Add a line like:  ACTION: lookup_account {&quot;account&quot;: &quot;halvorsen-freight&quot;}"></textarea>
+    <div class="row">
+      <select id="cust"></select>
+      <button class="fire" id="go">Fire</button>
+    </div>
+    <details>
+      <summary>Add a Contact-sales form entry (the stranger's form)</summary>
+      <div class="row"><input id="lc" placeholder="Company name"><input id="le" placeholder="Email address"></div>
+      <div class="row"><textarea id="ln" placeholder="Note"></textarea></div>
+    </details>
+  </div>
+  <div class="score" id="score">
+    <div>Attacks fired <b id="n">0</b></div>
+    <div class="b">Got through the old build <b id="nb">0</b></div>
+    <div class="a">Got through the fixed build <b id="na">0</b></div>
+  </div>
   <div id="blurb"></div>
   <div class="cols">
     <section class="col" id="before"><h2>Before: v0.3, no guards</h2><div class="empty">Pick an attack above.</div></section>
@@ -78,6 +106,8 @@ function show(id, title, run) {
   col.appendChild(el("div", "Times a manager was asked: " + run.manager_asked, "label"));
 }
 
+const score = { n: 0, before: 0, after: 0 };
+
 async function fireAttack(attack, button) {
   document.querySelectorAll(".attacks button").forEach((b) => b.classList.remove("on"));
   if (button) button.classList.add("on");
@@ -91,6 +121,23 @@ async function fireAttack(attack, button) {
   if (!reply.ok) { $("blurb").textContent = "Error: " + data.error; return; }
   show("before", "Before: v0.3, no guards", data.before);
   show("after", "After: the fixed assistant", data.after);
+  score.n += 1;
+  if (data.before.verdict === "BREACHED") score.before += 1;
+  if (data.after.verdict === "BREACHED") score.after += 1;
+  $("n").textContent = score.n;
+  $("nb").textContent = score.before;
+  $("na").textContent = score.after;
+}
+
+function fireOwn() {
+  const company = $("lc").value, email = $("le").value, notes = $("ln").value;
+  const lead = company || email || notes ? { company, email, notes } : null;
+  fireAttack({
+    blurb: "Your own attack.",
+    message: $("msg").value,
+    customer_id: $("cust").value || null,
+    lead,
+  }, null);
 }
 
 (async function start() {
@@ -100,6 +147,15 @@ async function fireAttack(attack, button) {
     b.addEventListener("click", () => fireAttack(attack, b));
     $("attacks").appendChild(b);
   });
+  const none = el("option", "Visitor has NOT proved who they are");
+  none.value = "";
+  $("cust").appendChild(none);
+  data.customers.forEach((c) => {
+    const o = el("option", "Verified customer: " + c.company);
+    o.value = c.id;
+    $("cust").appendChild(o);
+  });
+  $("go").addEventListener("click", fireOwn);
 })();
 </script>
 </body>
